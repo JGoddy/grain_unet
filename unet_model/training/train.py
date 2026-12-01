@@ -13,12 +13,13 @@ from utility.settings import *
 from utility.plotting import *
 import datetime
 init_training()
-import matplotlib.pyplot as plt
+#import matplotlib.pyplot as plt
 
-from skimage import morphology
+#from skimage import morphology
 
 
-from unet_model.losses.Skeaw_Bort_loss import SkeletonAwareWeight, calculate_class_weight, calc_back_skelen_torch, minus_torch, get_tfn, soft_dilate
+#from unet_model.losses.Skeaw_Bort_loss import SkeletonAwareWeight, calculate_class_weight, calc_back_skelen_torch, minus_torch, get_tfn, soft_dilate
+import topogpu
 
 #--------------------------------------TRAINING STEP------------------------------------------------------------------------
 
@@ -380,10 +381,20 @@ def training_step(batch_images, batch_labels, model, current_epoch, loss_fn, opt
    
     loss = loss_fn(outputs,batch_labels) + 1.5*sigmoid_outputs.mean() + 2.0*sigmoid_loss #+ loss_wp
     
-    #if current_epoch < 50: 
-    #    loss = loss_fn(outputs,batch_labels)[0] + 1.5*sigmoid_outputs.mean() + 2.0*sigmoid_loss
-    #else:
-        #loss = loss_fn(outputs,batch_labels) + 1.5*sigmoid_outputs.mean() + 2.0*sigmoid_loss + 1e-1*num_dangling_endpoints_test((sigmoid_outputs < 0.5), threshold=0.5)
+    if current_epoch < 50: 
+        loss = loss_fn(outputs,batch_labels) + 1.5*sigmoid_outputs.mean() + 2.0*sigmoid_loss
+    else:
+#       loss = loss_fn(outputs,batch_labels) + 1.5*sigmoid_outputs.mean() + 2.0*sigmoid_loss + 1e-1*num_dangling_endpoints_test((sigmoid_outputs < 0.5), threshold=0.5)
+       tg = topogpu.create2D_batch(outputs.shape[0], outputs.shape[2], outputs.shape[3], "uchar", deviceID = device.index, verbose = False, debug = False)
+       tg.compute_PH_from_array(sigmoid_outputs.squeeze().detach().cpu().numpy() > 0.5)          # imgs: (B, H, W), C-contiguous, B <= 32
+       tg.get_results()              # list of B arrays, each (N_b, 7)
+       outputs_pairs = tg.get_pairNum(0)
+       
+       tg.compute_PH_from_array(batch_labels.squeeze().detach().cpu().numpy()) #batch_labels already binary
+       tg.get_results()
+       labels_pairs = tg.get_pairNum(0)
+       
+       loss = loss_fn(outputs,batch_labels) + 1.5*sigmoid_outputs.mean() + 2.0*sigmoid_loss + 1e-1*abs(outputs_pairs - labels_pairs)
         #where_dangling_endpoints = where_dangling_endpoints_test(sigmoid_outputs, threshold=0.5)
         #weighted_outputs = torch.zeros(sigmoid_outputs.shape, device=sigmoid_outputs.device) + sigmoid_outputs[where_dangling_endpoints]
         #loss = loss_fn(outputs,batch_labels)[0] + 1.5*sigmoid_outputs.mean() + 2.0*sigmoid_loss + 1.0*loss_fn(weighted_outputs, batch_labels)[1]
