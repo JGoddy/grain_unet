@@ -596,6 +596,7 @@ def num_dangling_endpoints(image):
     return len(image_endpoints)
 
 
+
 # Create this once (outside the function)
 _NEIGHBOR_KERNEL = torch.tensor(
     [[1, 1, 1],
@@ -604,13 +605,354 @@ _NEIGHBOR_KERNEL = torch.tensor(
     dtype=torch.float32
 )
 
-_KERNEL_CACHE = {}
 
-def get_kernel(device):
+_SECOND_NEIGHBOR_KERNEL = torch.tensor(
+    [[1, 1, 1, 1, 1],
+     [1, 0, 0, 0, 1],
+     [1, 0, 0, 0, 1],
+     [1, 0, 0, 0, 1],
+     [1, 1, 1, 1, 1]],
+    dtype=torch.float32
+)
+
+
+
+# _TWO_HORIZONTAL_PIXELS_KERNEL = torch.tensor(
+#     [[1, 1, 1, 1, 1],
+#      [1, 1, 1, 1, 1],
+#      [1, 0, 0, 1, 1],
+#      [1, 1, 1, 1, 1],
+#      [1, 1, 1, 1, 1]],
+#     dtype=torch.float32
+    
+# )
+
+# _TWO_VERTICAL_PIXELS_KERNEL = torch.tensor(
+#     [[1, 1, 1, 1, 1],
+#      [1, 1, 0, 1, 1],
+#      [1, 1, 0, 1, 1],
+#      [1, 1, 1, 1, 1],
+#      [1, 1, 1, 1, 1]],
+#     dtype=torch.float32
+# )
+
+_KERNEL_CACHE = {}
+_SECOND_KERNEL_CACHE = {}
+
+# _TWO_HORIZONTAL_PIXELS_KERNEL_CACHE = {}
+# _TWO_VERTICAL_PIXELS_KERNEL_CACHE = {}
+
+
+#TODO: combine get_neighbor_kernel and get_second_neighbor kernel
+def get_neighbor_kernel(device):
     if device not in _KERNEL_CACHE:
         _KERNEL_CACHE[device] = _NEIGHBOR_KERNEL.to(device)
     return _KERNEL_CACHE[device]
 
+def get_second_neighbor_kernel(device):
+    if device not in _SECOND_KERNEL_CACHE:
+        _SECOND_KERNEL_CACHE[device] = _SECOND_NEIGHBOR_KERNEL.to(device)
+    return _SECOND_KERNEL_CACHE[device]
+
+# def get_two_horizontal_pixels_kernel(device):
+#     if device not in _TWO_HORIZONTAL_PIXELS_KERNEL_CACHE:
+#         _TWO_HORIZONTAL_PIXELS_KERNEL_CACHE[device] = _TWO_HORIZONTAL_PIXELS_KERNEL.to(device)
+#     return _TWO_HORIZONTAL_PIXELS_KERNEL_CACHE[device]
+
+# def get_two_vertical_pixels_kernel(device):
+#     if device not in _TWO_VERTICAL_PIXELS_KERNEL_CACHE:
+#         _TWO_VERTICAL_PIXELS_KERNEL_CACHE[device] = _TWO_VERTICAL_PIXELS_KERNEL.to(device)
+#     return _TWO_VERTICAL_PIXELS_KERNEL_CACHE[device]
+
+
+def where_dangling_endpoints_test(tensor,threshold=0.5):
+    """
+    Detect dangling endpoints in a binary segmentation.
+
+    Parameters
+    ----------
+    tensor : (Batch_Size, Num_Channels, Height,Width) torch.Tensor
+        Tensor on either CPU or GPU.
+        Pixels <= threshold are treated as boundary pixels.
+
+    Returns
+    -------
+    torch.Tensor
+        Indices of the dangling endpoints in the tensor
+    """
+
+
+    mask = tensor <= threshold
+    
+    Batch_Size, Num_Channels, Height, Width = mask.shape
+
+    # Count 8-connected neighbors and second neighbors for each pixel
+    kernel = _NEIGHBOR_KERNEL.to(tensor.device)
+    kernel = get_neighbor_kernel(tensor.device)
+    kernel = kernel[None, None].expand(Num_Channels, 1, 3, 3)    
+
+    second_neighbor_kernel = _SECOND_NEIGHBOR_KERNEL.to(tensor.device)
+    second_neighbor_kernel = get_second_neighbor_kernel(tensor.device)
+    second_neighbor_kernel = second_neighbor_kernel[None, None].expand(Num_Channels, 1, 5, 5)
+    
+    # two_horizontal_pixels_kernel = _TWO_HORIZONTAL_PIXELS_KERNEL.to(tensor.device)
+    # two_horizontal_pixels_kernel = get_two_horizontal_pixels_kernel(tensor.device)
+    # two_horizontal_pixels_kernel = two_horizontal_pixels_kernel[None,None].expand(Num_Channels,1,5,5)
+    
+    # two_vertical_pixels_kernel = _TWO_VERTICAL_PIXELS_KERNEL.to(tensor.device)
+    # two_vertical_pixels_kernel = get_two_vertical_pixels_kernel(tensor.device)
+    # two_vertical_pixels_kernel = two_vertical_pixels_kernel[None,None].expand(Num_Channels,1,5,5)
+
+    # neighbor_count = F.conv2d(
+    #     mask.float()[None, None],
+    #     kernel[None, None],
+    #     padding=1
+    # )[0, 0]
+    
+    neighbor_count = F.conv2d(
+        mask.float(),
+        kernel,
+        padding=1,
+        groups=Num_Channels
+    ) 
+
+    second_neighbor_count = F.conv2d(
+        mask.float(),
+        second_neighbor_kernel,
+        padding=2,
+        groups=Num_Channels
+    )
+    
+    # two_horizontal_pixels_neighbor_count = F.conv2d(
+    #     mask.float(),
+    #     two_horizontal_pixels_kernel,
+    #     padding = 2,
+    #     groups = Num_Channels        
+    # )
+    
+    # two_vertical_pixels_neighbor_count = F.conv2d(
+    #         mask.float(),
+    #         two_vertical_pixels_kernel,
+    #         padding = 2,
+    #         groups = Num_Channels        
+    #     )
+    
+    # Ignore image border (same as original implementation)
+    ## First neighbor only
+    # C = mask[:, :, 1:-1, 1:-1]
+    # #first neighbors
+    # N  = mask[:, :, :-2, 1:-1]
+    # NE = mask[:, :, :-2, 2:]
+    # E  = mask[:, :, 1:-1, 2:]
+    # SE = mask[:, :, 2:, 2:]
+    # S = mask[:, :, 2:, 1:-1]
+    # SW = mask[:, :, 2:, :-2]
+    # W  = mask[:, :, 1:-1, :-2]
+    # NW = mask[:, :, :-2, :-2]
+
+    #nc = neighbor_count[:, :, 1:-1, 1:-1] 
+    nc = neighbor_count[:, :, 2:-2, 2:-2]
+    
+    
+    
+    
+    # Ignore image border (same as original implementation)
+    C = mask[:, :, 2:-2, 2:-2] #First neigbor only: C = mask[:, :, 1:-1, 1:-1]
+    #first neighbors
+    N  = mask[:, :, 1:-3, 2:-2] #First neighbor only: N  = mask[:, :, :-2, 1:-1]
+    NE = mask[:, :, 1:-3, 3:-1] #First neigbor only: NE = mask[:, :, :-2, 2:]
+    E  = mask[:, :, 2:-2, 3:-1] #First neigbor only: E  = mask[:, :, 1:-1, 2:]
+    SE = mask[:, :, 3:-1, 3:-1] #First neigbor only: SE = mask[:, :, 2:, 2:]
+    S  = mask[:, :, 3:-1, 2:-2] #First neighbor only: S  = mask[:, :, 2:, 1:-1]
+    SW = mask[:, :, 3:-1, 1:-3] #First neigbor only: SW = mask[:, :, 2:, :-2]
+    W  = mask[:, :, 2:-2, 1:-3] #First neigbor only: W  = mask[:, :, 1:-1, :-2]
+    NW = mask[:, :, 1:-3, 1:-3] #First neigbor only: NW = mask[:, :, :-2, :-2]
+
+    nc = neighbor_count[:, :, 2:-2, 2:-2] # possibly nc = neighbor_count[:, :, 2:-2, 2:-2]
+
+    #second neighbors 
+    NN   = mask[:, :, :-4, 2:-2]
+    NNE  = mask[:, :, :-4, 3:-1]
+    NNEE = mask[:, :, :-4, 4:]
+    NEE  = mask[:, :, 1:-3, 4:] 
+    EE   = mask[:, :, 2:-2, 4:]
+    SEE  = mask[:, :, 3:-1, 4:]
+    SSEE = mask[:, :, 4:, 4:] 
+    SSE  = mask[:, :, 4:, 3:-1]
+    SS   = mask[:, :, 4:, 2:-2]
+    SSW  = mask[:, :, 4:, 1:-3]
+    SSWW = mask[:, :, 4:, :-4]
+    SWW  = mask[:, :, 3:-1, :-4]
+    WW   = mask[:, :, 2:-2, :-4]
+    NWW  = mask[:, :, 1:-3, :-4]
+    NNWW = mask[:, :, :-4, :-4]
+    NNW  = mask[:, :, :-4, 1:-3]
+    
+    nc2 = second_neighbor_count[:, :, 2:-2, 2:-2] 
+
+
+    # # two horizontal pixels 
+    # nc2horizontal = two_horizontal_pixels_neighbor_count[:,:,2:-2,2:-2]
+    
+    # # two vertical pixels 
+    # nc2vertical = two_vertical_pixels_neighbor_count[:, :, 2:-2,2:-2]
+
+
+
+    # isolated pixels
+    isolated = C & (nc == 0)
+
+    #
+    # One-neighbor endpoint
+    #
+    dangling1 = C & (nc == 1)
+
+    #
+    # Two-neighbor endpoint patterns
+    #
+    northwest_tip = (NW & N) | (NW & W)
+    northeast_tip = (NE & N) | (NE & E)
+    southwest_tip = (SW & S) | (SW & W)
+    southeast_tip = (SE & S) | (SE & E)
+
+    cond2 = (
+        northwest_tip |
+        northeast_tip |
+        southwest_tip |
+        southeast_tip
+    )
+
+    dangling2 = C & (nc == 2) & cond2
+
+    #
+    # Three-neighbor endpoint patterns
+    #
+    northeast_corner = N & NE & E #N & NW & NE
+    northwest_corner = N & NW & W  #E & NE & SE
+    southeast_corner = S & SE & E #S & SW & SE
+    southwest_corner  = S & SW & W #W & NW & SW
+    
+    north_line = N & NE & NW
+    south_line = S & SE & SW
+    east_line = E & NE & SE
+    west_line = W & NW & SW
+    
+    
+   
+
+    cond3 = (
+        northeast_corner |
+        northwest_corner |
+        southeast_corner |
+        southwest_corner |
+        north_line |
+        south_line |
+        east_line |
+        west_line
+    )
+
+    dangling3 = C & (nc == 3) & cond3 #& (nc2 <= 5)
+    
+    #
+    # Four-neighbor endpoint patterns
+    #
+
+    # northAndEast = NW & N & NE & E
+    # northAndWest = NW & N & NE & W
+    # southAndEast = SW & S & SE & E
+    # southAndWest = SW & S & SE & W
+    # EastAndNorth = NE & E & SE & N
+    # EastAndSouth = SE & E & SW & S
+    # WestAndNorth = NW & W & SW & N
+    # WestAndSouth = SW & W & NW & S
+
+    # cond4 = (
+    #     northAndEast |
+    #     northAndWest |
+    #     southAndEast |
+    #     southAndWest |
+    #     EastAndNorth |
+    #     EastAndSouth |
+    #     WestAndNorth |
+    #     WestAndSouth
+    # )
+
+    #dangling4 = C & (nc == 4) & cond4)
+    
+    #first_neighbor_endpoints = torch.where(isolated | dangling1 | dangling2 | dangling3)
+    
+    
+    #
+    ## Using the second neighbors to find the four-neighbor endpoint patterns
+    # 
+    
+    # northAndEast = NW & N & NE & E
+    # northAndWest = NW & N & NE & W
+    # southAndEast = SW & S & SE & E
+    # southAndWest = SW & S & SE & W
+    # EastAndNorth = NE & E & SE & N
+    # EastAndSouth = SE & E & SW & S
+    # WestAndNorth = NW & W & SW & N
+    # WestAndSouth = SW & W & NW & S
+
+    # cond4 = (
+    #     northAndEast |
+    #     northAndWest |
+    #     southAndEast |
+    #     southAndWest |
+    #     EastAndNorth |
+    #     EastAndSouth |
+    #     WestAndNorth |
+    #     WestAndSouth
+    # )
+    
+    dangling4 = C & (nc==4) & (nc2 < 4) 
+
+    #return torch.where(isolated | dangling1 | dangling2 | dangling3)
+    
+    
+    first_neighbor_includes_north = N & NE & NW
+    first_neighbor_includes_south = S & SE & SW
+    first_neighbor_includes_east = E & NE & SE
+    first_neighbor_includes_west = W & NW & SW
+    
+    second_neighbor_includes_north = NNWW | NNW | NN | NNE | NNEE | NWW | NEE
+    second_neighbor_includes_south = SSWW | SSW | SS | SSE | SSEE | SWW |SEE
+    second_neighbor_includes_east = NNEE | NEE | EE | SEE | SSEE | NNE | SSE
+    second_neighbor_includes_west = NNWW | NWW | WW | SWW | SSWW | NNW| SSW  
+    
+    # second_neighbor_includes_north = (NNWW.to(torch.int32) + NNW.to(torch.int32) + NN.to(torch.int32) + NNE.to(torch.int32) + NNEE.to(torch.int32) + NWW.to(torch.int32) + NEE.to(torch.int32)) > 5
+    # second_neighbor_includes_south = (SSWW.to(torch.int32) + SSW.to(torch.int32) + SS.to(torch.int32) + SSE.to(torch.int32) + SSEE.to(torch.int32) + SWW.to(torch.int32) + SEE.to(torch.int32)) > 5 
+    # second_neighbor_includes_east = (NNEE.to(torch.int32) + NEE.to(torch.int32) + EE.to(torch.int32) + SEE.to(torch.int32) + SSEE.to(torch.int32) + NNE.to(torch.int32) + SSE.to(torch.int32)) > 5
+    # second_neighbor_includes_west = (NNWW.to(torch.int32) + NWW.to(torch.int32) + WW.to(torch.int32) + SWW.to(torch.int32) + SSWW.to(torch.int32) + NNW.to(torch.int32) + SSW.to(torch.int32)) > 5  
+    
+    includes_north = first_neighbor_includes_north & second_neighbor_includes_north
+    includes_south = first_neighbor_includes_south & second_neighbor_includes_south
+    includes_east = first_neighbor_includes_east & second_neighbor_includes_east
+    includes_west = first_neighbor_includes_west & second_neighbor_includes_west    
+    
+    northern_neighbors = (includes_north & includes_east & includes_west) & (~includes_south)
+    southern_neighbors = (includes_south & includes_east & includes_west) & (~includes_north)
+    eastern_neighbors = (includes_east & includes_north & includes_south) & (~includes_west)
+    western_neighbors = (includes_west & includes_north & includes_south) & (~includes_east)
+    
+    
+    gap_on_one_side = C & (nc == 4) & (nc2 > 5) & (northern_neighbors | southern_neighbors | eastern_neighbors | western_neighbors)
+    
+    
+    indices =  torch.where(isolated | dangling1 | dangling2 | dangling3 | dangling4 | gap_on_one_side )
+    #return torch.where(isolated | dangling1 | dangling2 | dangling3 | dangling4)
+    #indices = torch.nonzero(isolated | dangling1 | dangling2 | dangling3 | dangling4, as_tuple=True)
+    #indices[:, -2:] += 2
+    b, c, y, x = indices
+    y += 2
+    x += 2
+    
+    return indices
+    # This will return the indices of the dangling endpoints in the tensor.
+    
+    
+    
 def are_there_dangling_endpoints_test(tensor,threshold=0.5):
     """
     Detect dangling endpoints in a binary segmentation.
@@ -625,91 +967,15 @@ def are_there_dangling_endpoints_test(tensor,threshold=0.5):
     -------
     bool
     """
-
-
-    mask = tensor <= threshold
-
-    B, C, H, W = mask.shape
-
-    # Count 8-connected neighbors
-    kernel = _NEIGHBOR_KERNEL.to(tensor.device)
-
-    kernel = get_kernel(tensor.device)
-
-    kernel = kernel[None, None].expand(C, 1, 3, 3)
-
-    neighbor_count = F.conv2d(
-        mask.float(),
-        kernel,
-        padding=1,
-        groups=C
-    )
-
-    # Ignore image border (same as original implementation)
-    C = mask[:, :, 1:-1, 1:-1]
-
-    N  = mask[:, :, :-2, 1:-1]
-    NE = mask[:, :, :-2, 2:]
-    E  = mask[:, :, 1:-1, 2:]
-    SE = mask[:, :, 2:, 2:]
-    S  = mask[:, :, 2:, 1:-1]
-    SW = mask[:, :, 2:, :-2]
-    W  = mask[:, :, 1:-1, :-2]
-    NW = mask[:, :, :-2, :-2]
-
-    nc = neighbor_count[:, :, 1:-1, 1:-1]
-
-    #
-    # One-neighbor endpoint
-    #
-    dangling1 = C & (nc == 1)
-
-    #
-    # Two-neighbor endpoint patterns
-    #
-    northwest_tip = (NW & N) | (NW & W)
-    northeast_tip = (NE & N) | (NE & E)
-    southwest_tip = (SW & S) | (SW & W)
-    southeast_tip = (SE & S) | (SE & E)
-
-    cond2 = (
-        northwest_tip |
-        northeast_tip |
-        southwest_tip |
-        southeast_tip
-    )
-
-    dangling2 = C & (nc == 2) & cond2
-
-    #
-    # Three-neighbor endpoint patterns
-    #
-    northeast_corner = N & NE & E #N & NW & NE
-    northwest_corner = N & NW & W  #E & NE & SE
-    southeast_corner = S & SE & E #S & SW & SE
-    southwest_corner  = S & SW & W #W & NW & SW
     
+     # could copy the code from where_dangling_endpoints_test
+        #but unncessary. Just call it instead 
         
-    north_line = N & NE & NW
-    south_line = S & SE & SW
-    east_line = E & NE & SE
-    west_line = W & NW & SW
-    
+        
+    dangling_indices = where_dangling_endpoints_test(tensor, threshold)
 
-    cond3 = (
-        northeast_corner |
-        northwest_corner |
-        southeast_corner |
-        southwest_corner |
-        north_line |
-        south_line |
-        east_line |
-        west_line
-    )
 
-    dangling3 = C & (nc == 3) & cond3
-
-    return torch.any(dangling1 | dangling2 | dangling3)
+    return len(dangling_indices[0]) > 0  #returns True if there are dangling endpoints, False otherwise
 
 def num_dangling_endpoints_test(tensor,threshold=0.5):
     """
@@ -717,201 +983,25 @@ def num_dangling_endpoints_test(tensor,threshold=0.5):
 
     Parameters
     ----------
-    image : (H,W) torch.Tensor
+    tensor : (B, C, H, W) torch.Tensor
         Tensor on either CPU or GPU.
         Pixels <= threshold are treated as boundary pixels.
 
     Returns
     -------
-    bool
+    float
     """
 
-
-    mask = tensor <= threshold
-
-    B, C, H, W = mask.shape
-
-    # Count 8-connected neighbors
-    kernel = _NEIGHBOR_KERNEL.to(tensor.device)
-
-    kernel = get_kernel(tensor.device)
-    kernel = kernel[None, None].expand(C, 1, 3, 3)
-
-    neighbor_count = F.conv2d(
-        mask.float(),
-        kernel,
-        padding=1,
-        groups=C
-    )
-
-    # Ignore image border (same as original implementation)
-    C = mask[:, :, 1:-1, 1:-1]
-
-    N  = mask[:, :, :-2, 1:-1]
-    NE = mask[:, :, :-2, 2:]
-    E  = mask[:, :, 1:-1, 2:]
-    SE = mask[:, :, 2:, 2:]
-    S  = mask[:, :, 2:, 1:-1]
-    SW = mask[:, :, 2:, :-2]
-    W  = mask[:, :, 1:-1, :-2]
-    NW = mask[:, :, :-2, :-2]
-
-    nc = neighbor_count[:, :, 1:-1, 1:-1]
-
-    #
-    # One-neighbor endpoint
-    #
-    dangling1 = C & (nc == 1)
-
-    #
-    # Two-neighbor endpoint patterns
-    #
-    northwest_tip = (NW & N) | (NW & W)
-    northeast_tip = (NE & N) | (NE & E)
-    southwest_tip = (SW & S) | (SW & W)
-    southeast_tip = (SE & S) | (SE & E)
-
-    cond2 = (
-        northwest_tip |
-        northeast_tip |
-        southwest_tip |
-        southeast_tip
-    )
-
-    dangling2 = C & (nc == 2) & cond2
-
-    #
-    # Three-neighbor endpoint patterns
-    #
-    northeast_corner = N & NE & E #N & NW & NE
-    northwest_corner = N & NW & W  #E & NE & SE
-    southeast_corner = S & SE & E #S & SW & SE
-    southwest_corner  = S & SW & W #W & NW & SW
+    # could copy the code from where_dangling_endpoints_test
+    #but unncessary. Just call it instead 
     
-    north_line = N & NE & NW
-    south_line = S & SE & SW
-    east_line = E & NE & SE
-    west_line = W & NW & SW
+    dangling_indices = where_dangling_endpoints_test(tensor, threshold)
     
+    #dangling_indices is a tuple of tensors [0,0, x,y] 
+    # where the first two are batch and channel indices,
+    # and the last two are the y and x coordinates of the dangling endpoints.
     
-   
+    # or maybe dangling_indices[0].shape returns a torch.Size object
+    return len(dangling_indices[0]) #returns the number of dangling endpoints directly
 
-    cond3 = (
-        northeast_corner |
-        northwest_corner |
-        southeast_corner |
-        southwest_corner |
-        north_line |
-        south_line |
-        east_line |
-        west_line
-    )
-
-    dangling3 = C & (nc == 3) & cond3
-
-    return torch.sum(dangling1 | dangling2 | dangling3)
-    # This will return the indices of the dangling endpoints in the tensor.
-
-
-def where_dangling_endpoints_test(tensor,threshold=0.5):
-    """
-    Detect dangling endpoints in a binary segmentation.
-
-    Parameters
-    ----------
-    image : (H,W) torch.Tensor
-        Tensor on either CPU or GPU.
-        Pixels <= threshold are treated as boundary pixels.
-
-    Returns
-    -------
-    bool
-    """
-
-
-    mask = tensor <= threshold
-
-    B, C, H, W = mask.shape
-
-    # Count 8-connected neighbors
-    kernel = _NEIGHBOR_KERNEL.to(tensor.device)
-
-    kernel = get_kernel(tensor.device)
-    kernel = kernel[None, None].expand(C, 1, 3, 3)
-
-
-
-    neighbor_count = F.conv2d(
-        mask.float(),
-        kernel,
-        padding=1,
-        groups=C
-    )
-
-    # Ignore image border (same as original implementation)
-    C = mask[:, :, 1:-1, 1:-1]
-
-    N  = mask[:, :, :-2, 1:-1]
-    NE = mask[:, :, :-2, 2:]
-    E  = mask[:, :, 1:-1, 2:]
-    SE = mask[:, :, 2:, 2:]
-    S  = mask[:, :, 2:, 1:-1]
-    SW = mask[:, :, 2:, :-2]
-    W  = mask[:, :, 1:-1, :-2]
-    NW = mask[:, :, :-2, :-2]
-
-    nc = neighbor_count[:, :, 1:-1, 1:-1]
-
-    #
-    # One-neighbor endpoint
-    #
-    dangling1 = C & (nc == 1)
-
-    #
-    # Two-neighbor endpoint patterns
-    #
-    northwest_tip = (NW & N) | (NW & W)
-    northeast_tip = (NE & N) | (NE & E)
-    southwest_tip = (SW & S) | (SW & W)
-    southeast_tip = (SE & S) | (SE & E)
-
-    cond2 = (
-        northwest_tip |
-        northeast_tip |
-        southwest_tip |
-        southeast_tip
-    )
-
-    dangling2 = C & (nc == 2) & cond2
-
-    #
-    # Three-neighbor endpoint patterns
-    #
-    northeast_corner = N & NE & E #N & NW & NE
-    northwest_corner = N & NW & W  #E & NE & SE
-    southeast_corner = S & SE & E #S & SW & SE
-    southwest_corner  = S & SW & W #W & NW & SW
-    
-    north_line = N & NE & NW
-    south_line = S & SE & SW
-    east_line = E & NE & SE
-    west_line = W & NW & SW
-    
-    
-   
-
-    cond3 = (
-        northeast_corner |
-        northwest_corner |
-        southeast_corner |
-        southwest_corner |
-        north_line |
-        south_line |
-        east_line |
-        west_line
-    )
-
-    dangling3 = C & (nc == 3) & cond3
-
-    return torch.where(dangling1 | dangling2 | dangling3)
     # This will return the indices of the dangling endpoints in the tensor.
